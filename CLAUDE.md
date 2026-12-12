@@ -46,6 +46,33 @@ For the full working guide, see the `build-litegapps` skill
 (`.claude/skills/build-litegapps/SKILL.md`). `AGENTS.md` is the short version
 of the rules in this file, for agents that do not read this one.
 
+## Where rules go
+
+**New rules go in `.claude/rules/<topic>.md`, not in this file**, so it does
+not keep growing (the maintainer's rule). Give a rule that only matters for
+some files a `paths:` frontmatter, so it loads only when those files are
+touched. Here keep at most a one-line pointer where the topic comes up. When a
+section here changes a lot anyway, move it into a rule file rather than adding
+to it. Current rules:
+
+- `litegapps-org.md`: the official repos are the GitHub organization
+  github.com/litegapps (permissions builder, updater, website, Lico).
+- `test-builds.md`: test builds use brotli 1 / zip 1 through `LG_CFG_*`, and
+  the test output is deleted afterwards.
+- `litegapps-info.md` (for `installer/**`, `lib/litegapps.sh`, `lib/litegappsx.sh`):
+  the info block in `/system/bin/litegapps` that Lico reads, written in two
+  steps - by the build into the tmp tree before the zip (LiteGapps and microG)
+  and by the installer (systemless and kopi).
+- `webui.md` (for `installer/webroot/**`, `installer/action.sh`): the
+  systemless module's WebUI is modern Material 3 like Yurikey Manager, offline,
+  with a fixed list of root commands.
+- `package-setupwizard.md` (for `packages/**`, `lib/litegapps.sh`): Pixel Setup
+  Wizard is never in the package `core/` (bootloops Lineage-based ROMs); arm64
+  keeps it in `gapps_etc/`, other arches drop it.
+- `litegapps-microg.md` (for `lib/litegappsx.sh`, `core/litegappsx/**`):
+  LiteGapps microG - universal zip, sources, how to update microG and its
+  privapp permissions, where it is published.
+
 ## Build commands
 
 Run from the repo root:
@@ -100,7 +127,10 @@ Logs: `log/make.log` and `log/make_live.log` — **read these first when a build
   into `module.prop` as `litegapps_arch=` / `litegapps_sdk=`, and `customize.sh`
   checks them against the device **before** touching `bin/<arch>`, so a wrong zip
   fails with "this zip is for arm, but this device is arm64" instead of a chmod
-  error. On any failure `report_bug` writes the reason into the log before
+  error. It also writes `litegapps_android=`, `litegapps_status=` and
+  `litegapps_build_date=` there. The build and the installer also write the
+  **litegapps info block** into `/system/bin/litegapps`, which Lico reads:
+  see `.claude/rules/litegapps-info.md`. On any failure `report_bug` writes the reason into the log before
   `make_log` packs it. The log is `[LOG]litegapps_<version>.tar.gz`, packed with
   the environment's own `tar`/`gzip` (toybox has `tar` since Android 7 and `gzip`
   since Android 9; Magisk/KernelSU/APatch busybox has both, and TWRP builds carry
@@ -110,13 +140,16 @@ Logs: `log/make.log` and `log/make_live.log` — **read these first when a build
   multi-call binary without applet symlinks. Without gzip it
   is a plain `.tar`; without tar the `log/` folder is kept. No `zip` binary is
   shipped in flashable zips any more.
+  `installer/webroot/` is the systemless module's WebUI (rules in
+  `.claude/rules/webui.md`; `tools/webui-icons.py` cuts its icon font).
 - `config` — top-level build config (version, compression, which products/variants).
 - `core/litegapps/<variant>/` — one dir per variant
   (`lite core go micro pixel nano basic user superlite`), each with its own `config`,
   `restore/`, `gapps/`, `modules/`, `utils/README.md`. They do not all restore the
   same gapps zip - see "Variants and where their gapps come from" below, which
   is the rule superlite, lite and go all hang off.
-- `core/litegappsx/` — second product, `microg` only, off by default (`litegappsx.build=false`).
+- `core/litegappsx/` — second product, `microg` only, off by default (`litegappsx.build=false`);
+  see `.claude/rules/litegapps-microg.md`.
 - `packages/` — addon/apk packaging tool (a vendored standalone sub-project; called as a
   black box via `bash packages/make make $ARCH $SDK`, has its own `packages/utils` installer).
 - `sf-build.sh` — legacy maintainer auto-build, runs on the **SourceForge build VPS**
@@ -460,7 +493,8 @@ the **sources**, not the build code, so read the reason before touching
 anything:
 
 - `restore gagal` with `! <path> is not on SourceForge either` - that source
-  zip exists nowhere (seen on `arm/32`, `arm/33`, `x86_64/31-33`). Downloads
+  zip exists nowhere (it is also printed when a download breaks off, so
+  check the file on SourceForge before believing it). Downloads
   use `curl -f`, so SourceForge's 404 page (~48 KB of HTML) is no longer
   saved as the zip and misreported as `Extract status : Failed`.
 - `- <...>-lite.zip is not on SourceForge` / `is not on SourceForge either`
@@ -536,6 +570,9 @@ read it byte-identical. `BIN_TEST` prefers the host's own `xz` and only falls
 back to `bin/<arch>/xz`, which is an Android binary and hangs on the VPS - so
 the host must have xz installed (the panel image does). `zip -9` on an
 already-xz'd file costs ~3 s and is not worth parallelising.
+
+Test builds are the exception: brotli 1 / zip 1, see
+`.claude/rules/test-builds.md`.
 
 ## Shared files.tar (litegapps.tar=multi)
 
@@ -639,15 +676,24 @@ check afterwards found nothing left to copy. Things learned setting it up:
   so a new or changed `~/.config/rclone/rclone.conf` needs
   `sudo docker compose -p litegapps-web restart web` for the entrypoint to
   copy it in.
+- 2026-12-04: `~/.config/rclone/rclone.conf` was found **missing** (the
+  folder empty since 2026-10-03), so every restore set to Drive had silently
+  fallen back to SourceForge and nothing reached the mirror. It was rebuilt
+  from the same token (refresh call -> real access token + expiry, mode 600)
+  and the container restarted. If Drive restores look slow again, check that
+  file first: `rclone listremotes` inside the container must print `gdrive:`.
 - Restoring from the mirror is wired in and verified (panel job #70 restored
   lite arm64/29 from Drive; a missing Drive folder fell back to SourceForge).
   The setting was left on **Google Drive** after that test.
 
 **Other open items:**
-- Missing sources on SourceForge (the cause of every failed restore):
-  gapps `arm/32`, `arm/33`, `x86_64/31-33`; addon `package/arm/31`,
-  `x86/29`, `x86_64/29`, `x86_64/31`. They now fail with "not on SourceForge
-  either" instead of a bogus extract error; the files still need uploading.
+- Missing sources on SourceForge: batch #106 (2026-12-05, SDK 31-37, all
+  arches, 144/144 ok) restored gapps `arm/32`, `arm/33`, `x86_64/31-33` and
+  addon `package/arm/31`, `x86_64/31`, which were listed as missing here;
+  only the `-lite.zip` of non-arm64 targets is absent (expected). Addon
+  `x86/29` and `x86_64/29` are unchecked. The "not on SourceForge either"
+  message is also printed for a download that broke off (curl exit other
+  than 22); separating the two in `fetch_source` / `fetch_package` is open.
 - 2026-09-23: the non-arm64 `files-server/litegapps/*/<sdk>-lite.zip` were
   deleted on the user's request (arm/34-36, x86/35, x86_64/34-37); lite on
   those targets now restores from `<sdk>.zip`.
@@ -656,3 +702,24 @@ check afterwards found nothing left to copy. Things learned setting it up:
 - Unproven: the per-gapps-base `files.tar` cache key - build lite and superlite
   for one target with `litegapps.tar=multi` and marker files, then compare the
   two zips' `files.tar.xz`, on a free tree.
+- **Bug (reported 2026-10-27, open): Setup Wizard stops after a ROM update.**
+  The user updated the ROM over a Kopi (system) install; `27-litegapps.sh`
+  restored LiteGapps, and on first boot Setup Wizard crashes ("has stopped").
+  Not reproduced or diagnosed yet. Needed first: the device, ROM (before and
+  after), arch/SDK and variant, the recovery log of the addon.d run (does
+  every stage print, is anything skipped), and `adb logcat -b crash` /
+  `adb logcat | grep -iE 'setupwizard|AndroidRuntime'` from the crash.
+  Suspects to check, none confirmed:
+  - a file the wizard needs was not restored: backup only saves entries of
+    `list_install_<part>` that are regular files under `$S`, so anything the
+    ROM's backuptool did not mount, or a list path that does not resolve
+    under `$S`, is silently dropped (GmsCore, GSF, SetupWizard, the
+    `etc/permissions` / `privapp-permissions` xml, `etc/sysconfig`);
+  - SELinux labels / permissions of the restored files (`restore_file` copies
+    with `cp -dp`);
+  - the debloat replay removing a ROM app the new ROM's setup flow relies on
+    (e.g. `Provision`) while LiteGapps' own wizard was not restored;
+  - the Setup Wizard props patched into `build.prop` (`set_prop`, non-lite
+    variants) clashing with what the new ROM ships;
+  - old restored GMS apps against the new ROM's framework (fresh flash of the
+    same LiteGapps zip after the update would rule this in or out).

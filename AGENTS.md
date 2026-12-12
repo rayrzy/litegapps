@@ -48,6 +48,9 @@ never reimplements build logic.
   Database backups that go to `<project>/db/` are therefore always encrypted,
   with a key derived from the SourceForge ssh key so a new VPS with that key
   can restore them. Moving the panel: `.claude/skills/migrate-panel/SKILL.md`.
+- The official repositories are the GitHub organization
+  https://github.com/litegapps (`.claude/rules/litegapps-org.md`); use its
+  tools (e.g. `litegapps-permissions` for privapp XMLs) before writing new ones.
 
 ## Before deploying the panel
 
@@ -63,3 +66,17 @@ There is no test suite. Verify against the live panel on the VPS: `npx tsc
 (`mcr.microsoft.com/playwright:v1.48.0-jammy`, `--network host`). Test files
 must live under a home directory — snap Docker cannot see `/tmp`. Clean up
 test files and any test rows/jobs afterwards.
+
+A test build (checking that the zip, installer or build scripts work) uses
+**brotli level 1 and zip level 1**, through overrides, never by editing
+`config`. It takes ~10 s where `xz -9e` takes minutes:
+
+```bash
+LG_CFG_build_status=test LG_CFG_compression=br LG_CFG_compression_level=1 \
+LG_CFG_zip_level=1 bash build.sh make litegapps lite arm64 37
+```
+
+Use `br`, not `brotli`. Delete the test zip's
+`output/litegapps/<arch>/<sdk>/<variant>/<date>/` afterwards, since a batch
+release uploads that tree. Releases stay `xz -9e` / zip 9. Details are in
+`.claude/rules/test-builds.md`; topic rules in general live in `.claude/rules/`.
